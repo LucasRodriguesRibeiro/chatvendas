@@ -80,6 +80,39 @@ function messagesToTurns(messages: ChatMessage[]): SimpleTurn[] {
   return turns;
 }
 
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  attempts = 3
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let i = 1; i <= attempts; i++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25_000);
+    try {
+      const res = await fetch(url, {
+        ...init,
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      return res;
+    } catch (err) {
+      clearTimeout(timer);
+      lastErr = err;
+      if (i < attempts) {
+        await new Promise((r) => setTimeout(r, 700 * i));
+      }
+    }
+  }
+  const e = lastErr as Error & { cause?: { code?: string; message?: string } };
+  const detail = e?.cause?.code || e?.cause?.message || '';
+  throw new Error(
+    `Falha de conexão com a API de IA (${e?.message || 'fetch failed'}${
+      detail ? ` — ${detail}` : ''
+    }). Verifique sua internet e tente novamente.`
+  );
+}
+
 async function callGemini(params: {
   apiKey: string;
   model: string;
@@ -101,7 +134,7 @@ async function callGemini(params: {
     contents.push({ role: 'user', parts: [{ text: 'Olá!' }] });
   }
 
-  const res = await fetch(url, {
+  const res = await fetchWithRetry(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -145,7 +178,7 @@ async function callGroq(params: {
   turns: SimpleTurn[];
 }): Promise<string> {
   const modelName = params.model || 'llama-3.3-70b-versatile';
-  const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+  const res = await fetchWithRetry('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

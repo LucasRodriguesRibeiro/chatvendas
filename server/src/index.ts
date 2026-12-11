@@ -1,7 +1,11 @@
+import dns from 'node:dns';
 import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+// Avoid IPv6 "fetch failed" timeouts on Windows / residential ISPs
+dns.setDefaultResultOrder('ipv4first');
 import express from 'express';
 import cors from 'cors';
 import { Server as SocketIOServer } from 'socket.io';
