@@ -18,6 +18,9 @@ export const DATA_DIR = path.isAbsolute(rawDataDir)
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(path.join(DATA_DIR, 'baileys_auth'), { recursive: true });
 
+// Also load optional .env placed inside DATA_DIR (used by Windows installer)
+dotenv.config({ path: path.join(DATA_DIR, '.env') });
+
 export const CONFIG = {
   port: Number(process.env.PORT || 3001),
   adminPassword: process.env.ADMIN_PASSWORD || 'admin123',

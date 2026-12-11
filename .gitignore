@@ -6,4 +6,6 @@ data/
 .env
 *.log
 *.tsbuildinfo
+windows/stage/
+release/
 .DS_Store

@@ -8,6 +8,7 @@
     "dev:server": "npm --prefix server run dev",
     "dev:web": "npm --prefix web run dev",
     "build": "npm --prefix web run build && npm --prefix server run build",
+    "build:win": "powershell -ExecutionPolicy Bypass -File windows/build-installer.ps1",
     "start": "npm --prefix server run start"
   }
 }

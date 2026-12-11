@@ -10,7 +10,22 @@ Sistema pessoal, leve e gratuito para atender leads de anúncios automaticamente
 - **CRM & Funil de Vendas:** organização por etapa, anotações manuais e botão rápido **Marcar como Comprou**.
 - **Remarketing Manual Seguro:** selecione leads que pararam de responder (compradores ficam protegidos automaticamente), personalize com `{nome}` ou sugestão da IA, e envie em fila com intervalo aleatório anti-bloqueio.
 
-## Rodando localmente no seu PC
+## Instalador para Windows (.exe)
+
+Para gerar o instalador completo do Windows (`release/ZapCRM-IA-Setup-1.0.0.exe`), com ícone na bandeja perto do relógio e opção de iniciar automaticamente com o Windows:
+
+```bash
+npm run build:win
+```
+
+*(Requer Inno Setup 6 instalado: `winget install JRSoftware.InnoSetup`.)*
+
+Ao instalar pelo `.exe`:
+- O sistema roda em segundo plano (ícone verde perto do relógio, sem janela preta de terminal).
+- O banco de dados e a sessão do WhatsApp ficam salvos em `%LOCALAPPDATA%\ZapCRM-IA\data`.
+- Para manter o bot funcionando com o PC ligado, configure o Windows em **Configurações → Sistema → Energia e bateria → Tela e suspensão → Suspender: Nunca**.
+
+## Rodando localmente no seu PC (modo desenvolvedor)
 
 ```bash
 # 1. Instalar dependências

@@ -195,29 +195,53 @@ export async function generateAIReply(params: {
 
   let rawReply: string;
   if (settings.ai_provider === 'groq') {
-    if (!settings.groq_api_key) {
+    if (!settings.groq_api_key && !settings.gemini_api_key) {
       throw new Error(
         'Chave da API Groq não configurada. Acesse Configurações para adicionar sua chave gratuita.'
       );
     }
-    rawReply = await callGroq({
-      apiKey: settings.groq_api_key,
-      model: settings.ai_model || 'llama-3.3-70b-versatile',
-      systemPrompt,
-      turns: recentTurns,
-    });
+    try {
+      if (!settings.groq_api_key) throw new Error('Groq sem chave');
+      rawReply = await callGroq({
+        apiKey: settings.groq_api_key,
+        model: settings.ai_model || 'llama-3.3-70b-versatile',
+        systemPrompt,
+        turns: recentTurns,
+      });
+    } catch (groqErr) {
+      if (!settings.gemini_api_key) throw groqErr;
+      console.warn('[AI] Groq falhou, usando fallback Gemini:', groqErr);
+      rawReply = await callGemini({
+        apiKey: settings.gemini_api_key,
+        model: 'gemini-2.5-flash',
+        systemPrompt,
+        turns: recentTurns,
+      });
+    }
   } else {
-    if (!settings.gemini_api_key) {
+    if (!settings.gemini_api_key && !settings.groq_api_key) {
       throw new Error(
         'Chave da API Gemini não configurada. Acesse Configurações para adicionar sua chave gratuita do Google AI Studio.'
       );
     }
-    rawReply = await callGemini({
-      apiKey: settings.gemini_api_key,
-      model: settings.ai_model || 'gemini-2.5-flash',
-      systemPrompt,
-      turns: recentTurns,
-    });
+    try {
+      if (!settings.gemini_api_key) throw new Error('Gemini sem chave');
+      rawReply = await callGemini({
+        apiKey: settings.gemini_api_key,
+        model: settings.ai_model || 'gemini-2.5-flash',
+        systemPrompt,
+        turns: recentTurns,
+      });
+    } catch (geminiErr) {
+      if (!settings.groq_api_key) throw geminiErr;
+      console.warn('[AI] Gemini falhou, usando fallback Groq:', geminiErr);
+      rawReply = await callGroq({
+        apiKey: settings.groq_api_key,
+        model: 'llama-3.3-70b-versatile',
+        systemPrompt,
+        turns: recentTurns,
+      });
+    }
   }
 
   const requestHuman = rawReply.includes('[CHAMAR_HUMANO]');
