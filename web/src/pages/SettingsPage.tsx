@@ -116,7 +116,7 @@ export function SettingsPage({
             ...prev,
             ai_provider: provider,
             ai_model:
-              provider === 'groq' ? 'llama-3.3-70b-versatile' : 'gemini-2.5-flash',
+              provider === 'groq' ? 'llama-3.3-70b-versatile' : 'gemini-3.5-flash-lite',
           }
         : prev
     );
@@ -289,7 +289,7 @@ export function SettingsPage({
                 placeholder={
                   settings.ai_provider === 'groq'
                     ? 'llama-3.3-70b-versatile'
-                    : 'gemini-2.5-flash'
+                    : 'gemini-3.5-flash-lite'
                 }
                 className="w-full px-3 py-2 text-sm rounded-xl bg-slate-950 border border-slate-800 text-white"
               />

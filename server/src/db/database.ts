@@ -108,7 +108,7 @@ export function initDatabase(): void {
   const defaults: Record<string, string> = {
     ai_enabled: 'true',
     ai_provider: 'gemini',
-    ai_model: 'gemini-2.5-flash',
+    ai_model: 'gemini-3.5-flash-lite',
     gemini_api_key: CONFIG.defaultGeminiKey,
     groq_api_key: CONFIG.defaultGroqKey,
     debounce_seconds: '4',
@@ -149,7 +149,7 @@ export function getSettings(): AppSettings {
   return {
     ai_enabled: map.get('ai_enabled') !== 'false',
     ai_provider: (map.get('ai_provider') as AIProvider) || 'gemini',
-    ai_model: map.get('ai_model') || 'gemini-2.5-flash',
+    ai_model: map.get('ai_model') || 'gemini-3.5-flash-lite',
     gemini_api_key: map.get('gemini_api_key') || CONFIG.defaultGeminiKey || '',
     groq_api_key: map.get('groq_api_key') || CONFIG.defaultGroqKey || '',
     debounce_seconds: Math.max(0, Number(map.get('debounce_seconds') ?? 4)),

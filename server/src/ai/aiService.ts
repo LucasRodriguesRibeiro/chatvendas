@@ -86,7 +86,7 @@ async function callGemini(params: {
   systemPrompt: string;
   turns: SimpleTurn[];
 }): Promise<string> {
-  const modelName = params.model || 'gemini-2.5-flash';
+  const modelName = params.model || 'gemini-3.5-flash-lite';
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     modelName
   )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
@@ -213,7 +213,7 @@ export async function generateAIReply(params: {
       console.warn('[AI] Groq falhou, usando fallback Gemini:', groqErr);
       rawReply = await callGemini({
         apiKey: settings.gemini_api_key,
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.5-flash-lite',
         systemPrompt,
         turns: recentTurns,
       });
@@ -228,7 +228,7 @@ export async function generateAIReply(params: {
       if (!settings.gemini_api_key) throw new Error('Gemini sem chave');
       rawReply = await callGemini({
         apiKey: settings.gemini_api_key,
-        model: settings.ai_model || 'gemini-2.5-flash',
+        model: settings.ai_model || 'gemini-3.5-flash-lite',
         systemPrompt,
         turns: recentTurns,
       });
@@ -286,7 +286,7 @@ Use {nome} no lugar do nome da pessoa. Sem aspas ao redor, sem explicações ext
   }
   return callGemini({
     apiKey: settings.gemini_api_key,
-    model: settings.ai_model || 'gemini-2.5-flash',
+    model: settings.ai_model || 'gemini-3.5-flash-lite',
     systemPrompt,
     turns,
   });
