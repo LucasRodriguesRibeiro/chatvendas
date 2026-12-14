@@ -6,8 +6,10 @@ import type {
   ChatMessage,
   Lead,
   LeadStage,
+  MediaKind,
   MessageSender,
   ProductConfig,
+  ProductMedia,
   RemarketingCampaign,
   RemarketingItem,
 } from '../types.js';
@@ -95,7 +97,36 @@ export function initDatabase(): void {
       error TEXT,
       sent_at TEXT
     );
+
+    CREATE TABLE IF NOT EXISTS product_media (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      filename TEXT NOT NULL,
+      original_name TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      caption TEXT NOT NULL DEFAULT '',
+      trigger_hint TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
   `);
+
+  // Safe schema migrations for existing databases
+  const ensureColumn = (table: string, column: string, definition: string) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
+      name: string;
+    }>;
+    if (!cols.some((c) => c.name === column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+    }
+  };
+
+  ensureColumn('messages', 'media_id', 'INTEGER');
+  ensureColumn('messages', 'media_kind', 'TEXT');
+  ensureColumn('messages', 'media_url', 'TEXT');
+  ensureColumn('messages', 'media_title', 'TEXT');
+  ensureColumn('remarketing_campaigns', 'media_id', 'INTEGER');
 
   const now = new Date().toISOString();
 
@@ -414,6 +445,10 @@ export function addMessage(params: {
   sender: MessageSender;
   body: string;
   whatsapp_id?: string | null;
+  media_id?: number | null;
+  media_kind?: MediaKind | null;
+  media_url?: string | null;
+  media_title?: string | null;
 }): { message: ChatMessage; lead: Lead } | null {
   const now = new Date().toISOString();
 
@@ -426,10 +461,20 @@ export function addMessage(params: {
 
   const info = db
     .prepare(
-      `INSERT INTO messages (lead_id, whatsapp_id, sender, body, created_at)
-       VALUES (?, ?, ?, ?, ?)`
+      `INSERT INTO messages (lead_id, whatsapp_id, sender, body, media_id, media_kind, media_url, media_title, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run(params.lead_id, params.whatsapp_id || null, params.sender, params.body, now);
+    .run(
+      params.lead_id,
+      params.whatsapp_id || null,
+      params.sender,
+      params.body,
+      params.media_id ?? null,
+      params.media_kind ?? null,
+      params.media_url ?? null,
+      params.media_title ?? null,
+      now
+    );
 
   const lead = findLeadById(params.lead_id)!;
   const nextStage: LeadStage =
@@ -443,6 +488,14 @@ export function addMessage(params: {
   const lastLeadAt =
     params.sender === 'lead' ? now : lead.last_lead_message_at;
 
+  const previewText = params.body.trim()
+    ? params.body.slice(0, 300)
+    : params.media_kind === 'video'
+    ? `[Vídeo] ${params.media_title || ''}`.trim()
+    : params.media_kind === 'image'
+    ? `[Imagem] ${params.media_title || ''}`.trim()
+    : '';
+
   db.prepare(`
     UPDATE leads
     SET stage = ?,
@@ -455,7 +508,7 @@ export function addMessage(params: {
     WHERE id = ?
   `).run(
     nextStage,
-    params.body.slice(0, 300),
+    previewText,
     params.sender,
     now,
     lastLeadAt,
@@ -547,6 +600,7 @@ export function getDashboardMetrics() {
 // --- Remarketing ---
 export function createRemarketingCampaign(params: {
   message_template: string;
+  media_id?: number | null;
   min_delay_sec: number;
   max_delay_sec: number;
   items: Array<{ lead_id: number; rendered_message: string }>;
@@ -555,11 +609,12 @@ export function createRemarketingCampaign(params: {
   const info = db
     .prepare(
       `INSERT INTO remarketing_campaigns
-       (message_template, status, total_count, min_delay_sec, max_delay_sec, created_at)
-       VALUES (?, 'running', ?, ?, ?, ?)`
+       (message_template, media_id, status, total_count, min_delay_sec, max_delay_sec, created_at)
+       VALUES (?, ?, 'running', ?, ?, ?, ?)`
     )
     .run(
       params.message_template,
+      params.media_id ?? null,
       params.items.length,
       params.min_delay_sec,
       params.max_delay_sec,
@@ -576,6 +631,94 @@ export function createRemarketingCampaign(params: {
   }
 
   return getRemarketingCampaign(campaignId)!;
+}
+
+// --- Product Media ---
+function mapProductMediaRow(row: Record<string, unknown>): ProductMedia {
+  const filename = String(row.filename);
+  return {
+    id: Number(row.id),
+    title: String(row.title),
+    kind: row.kind as MediaKind,
+    mime_type: String(row.mime_type),
+    filename,
+    original_name: String(row.original_name),
+    size_bytes: Number(row.size_bytes),
+    caption: String(row.caption || ''),
+    trigger_hint: String(row.trigger_hint || ''),
+    url: `/api/media/file/${encodeURIComponent(filename)}`,
+    created_at: String(row.created_at),
+  };
+}
+
+export function listProductMedia(): ProductMedia[] {
+  const rows = db
+    .prepare(`SELECT * FROM product_media ORDER BY id DESC`)
+    .all() as Array<Record<string, unknown>>;
+  return rows.map(mapProductMediaRow);
+}
+
+export function findProductMediaById(id: number): ProductMedia | undefined {
+  const row = db
+    .prepare(`SELECT * FROM product_media WHERE id = ?`)
+    .get(id) as Record<string, unknown> | undefined;
+  return row ? mapProductMediaRow(row) : undefined;
+}
+
+export function createProductMedia(params: {
+  title: string;
+  kind: MediaKind;
+  mime_type: string;
+  filename: string;
+  original_name: string;
+  size_bytes: number;
+  caption?: string;
+  trigger_hint?: string;
+}): ProductMedia {
+  const now = new Date().toISOString();
+  const info = db
+    .prepare(
+      `INSERT INTO product_media
+       (title, kind, mime_type, filename, original_name, size_bytes, caption, trigger_hint, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      params.title.trim(),
+      params.kind,
+      params.mime_type,
+      params.filename,
+      params.original_name,
+      params.size_bytes,
+      (params.caption || '').trim(),
+      (params.trigger_hint || '').trim(),
+      now
+    );
+
+  return findProductMediaById(Number(info.lastInsertRowid))!;
+}
+
+export function updateProductMedia(
+  id: number,
+  patch: Partial<{ title: string; caption: string; trigger_hint: string }>
+): ProductMedia | undefined {
+  const existing = findProductMediaById(id);
+  if (!existing) return undefined;
+  db.prepare(
+    `UPDATE product_media SET title = ?, caption = ?, trigger_hint = ? WHERE id = ?`
+  ).run(
+    patch.title !== undefined ? patch.title.trim() || existing.title : existing.title,
+    patch.caption !== undefined ? patch.caption.trim() : existing.caption,
+    patch.trigger_hint !== undefined ? patch.trigger_hint.trim() : existing.trigger_hint,
+    id
+  );
+  return findProductMediaById(id);
+}
+
+export function deleteProductMedia(id: number): ProductMedia | undefined {
+  const existing = findProductMediaById(id);
+  if (!existing) return undefined;
+  db.prepare(`DELETE FROM product_media WHERE id = ?`).run(id);
+  return existing;
 }
 
 export function getRemarketingCampaign(

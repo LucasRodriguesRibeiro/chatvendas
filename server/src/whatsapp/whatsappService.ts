@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import makeWASocket, {
   Browsers,
@@ -21,7 +22,7 @@ import {
   upsertLeadByJid,
 } from '../db/database.js';
 import { generateAIReply } from '../ai/aiService.js';
-import type { ChatMessage, Lead, WhatsAppState } from '../types.js';
+import type { ChatMessage, Lead, ProductMedia, WhatsAppState } from '../types.js';
 
 function extractTextFromMessage(msg: WAMessage): string {
   const m = msg.message;
@@ -268,6 +269,45 @@ class WhatsAppService extends EventEmitter {
     return waId;
   }
 
+  async sendMedia(
+    jid: string,
+    media: ProductMedia,
+    captionOverride?: string
+  ): Promise<string | null> {
+    if (!this.sock || this.state.status !== 'connected') {
+      throw new Error('WhatsApp não está conectado. Escaneie o QR Code primeiro.');
+    }
+
+    const filePath = path.join(CONFIG.mediaDir, media.filename);
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`Arquivo de mídia não encontrado: ${media.title}`);
+    }
+
+    const caption =
+      captionOverride !== undefined ? captionOverride.trim() : media.caption.trim();
+
+    const payload =
+      media.kind === 'video'
+        ? {
+            video: { url: filePath },
+            mimetype: media.mime_type || 'video/mp4',
+            ...(caption ? { caption } : {}),
+          }
+        : {
+            image: { url: filePath },
+            mimetype: media.mime_type || 'image/jpeg',
+            ...(caption ? { caption } : {}),
+          };
+
+    const sent = await this.sock.sendMessage(jid, payload);
+    const waId = sent?.key?.id || null;
+    if (waId) {
+      this.sentIds.add(waId);
+      setTimeout(() => this.sentIds.delete(waId), 60_000);
+    }
+    return waId;
+  }
+
   private async handleIncomingMessage(msg: WAMessage): Promise<void> {
     const jid = msg.key.remoteJid;
     if (!jid) return;
@@ -375,7 +415,7 @@ class WhatsAppService extends EventEmitter {
       const lastMsg = history[history.length - 1];
       if (lastMsg.sender !== 'lead') return;
 
-      const { reply, requestHuman } = await generateAIReply({
+      const { reply, requestHuman, mediaToSend } = await generateAIReply({
         history,
         leadName: lead.name,
       });
@@ -384,23 +424,55 @@ class WhatsAppService extends EventEmitter {
       const freshLead = findLeadById(leadId);
       if (!freshLead || freshLead.ai_paused || !getSettings().ai_enabled) return;
 
-      const waId = await this.sendText(freshLead.jid, reply, true);
-      const saved = addMessage({
-        lead_id: leadId,
-        sender: 'ai',
-        body: reply,
-        whatsapp_id: waId,
-      });
-
-      if (saved) {
-        let updatedLead = saved.lead;
-        if (requestHuman) {
-          updatedLead = updateLead(leadId, { ai_paused: true }) || updatedLead;
-        }
-        this.emit('message', {
-          message: saved.message as ChatMessage,
-          lead: updatedLead,
+      if (reply) {
+        const waId = await this.sendText(freshLead.jid, reply, true);
+        const saved = addMessage({
+          lead_id: leadId,
+          sender: 'ai',
+          body: reply,
+          whatsapp_id: waId,
         });
+
+        if (saved) {
+          let updatedLead = saved.lead;
+          if (requestHuman) {
+            updatedLead = updateLead(leadId, { ai_paused: true }) || updatedLead;
+          }
+          this.emit('message', {
+            message: saved.message as ChatMessage,
+            lead: updatedLead,
+          });
+        }
+      } else if (requestHuman) {
+        updateLead(leadId, { ai_paused: true });
+      }
+
+      // Send any product demonstration images/videos requested by AI
+      for (const media of mediaToSend) {
+        const stillActive = findLeadById(leadId);
+        if (!stillActive || stillActive.ai_paused || !getSettings().ai_enabled) break;
+        await new Promise((r) => setTimeout(r, 900));
+        try {
+          const mediaWaId = await this.sendMedia(stillActive.jid, media);
+          const savedMedia = addMessage({
+            lead_id: leadId,
+            sender: 'ai',
+            body: media.caption || '',
+            whatsapp_id: mediaWaId,
+            media_id: media.id,
+            media_kind: media.kind,
+            media_url: media.url,
+            media_title: media.title,
+          });
+          if (savedMedia) {
+            this.emit('message', {
+              message: savedMedia.message as ChatMessage,
+              lead: savedMedia.lead,
+            });
+          }
+        } catch (mediaErr) {
+          console.error(`[AI] Falha ao enviar mídia #${media.id}:`, mediaErr);
+        }
       }
     } finally {
       this.processingLeads.delete(leadId);

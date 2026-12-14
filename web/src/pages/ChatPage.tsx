@@ -2,8 +2,11 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Bot,
   CheckCircle2,
+  Film,
+  Image as ImageIcon,
   Megaphone,
   MessageSquare,
+  Paperclip,
   Plus,
   Save,
   Search,
@@ -18,6 +21,7 @@ import {
   formatPhone,
   formatRelativeTime,
   formatTime,
+  mediaSrc,
 } from '../lib/api';
 import {
   STAGES,
@@ -25,6 +29,7 @@ import {
   type ChatMessage,
   type Lead,
   type LeadStage,
+  type ProductMedia,
 } from '../types';
 
 interface ChatPageProps {
@@ -71,7 +76,17 @@ export function ChatPage({
   const [newPhone, setNewPhone] = useState('');
   const [creatingLead, setCreatingLead] = useState(false);
 
+  // Media picker for human send
+  const [mediaList, setMediaList] = useState<ProductMedia[]>([]);
+  const [showMediaPicker, setShowMediaPicker] = useState(false);
+
   const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    api<ProductMedia[]>('/api/media')
+      .then(setMediaList)
+      .catch(() => {});
+  }, []);
 
   const selectedLead = useMemo(
     () => leads.find((l) => l.id === selectedLeadId) || null,
@@ -181,6 +196,41 @@ export function ChatPage({
     } catch (err) {
       onNotify(
         err instanceof Error ? err.message : 'Erro ao enviar mensagem',
+        'error'
+      );
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleSendMedia(media: ProductMedia) {
+    if (!selectedLead || sending) return;
+    setShowMediaPicker(false);
+    setSending(true);
+    try {
+      const res = await api<{ message?: ChatMessage; lead: Lead }>(
+        `/api/leads/${selectedLead.id}/messages`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            mediaId: media.id,
+            body: draft.trim() || undefined,
+          }),
+        }
+      );
+      setDraft('');
+      onLeadUpdated(res.lead);
+      if (res.message) {
+        setMessages((prev) =>
+          prev.some((m) => m.id === res.message!.id)
+            ? prev
+            : [...prev, res.message!]
+        );
+      }
+      onNotify(`Mídia "${media.title}" enviada!`, 'success');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Erro ao enviar mídia',
         'error'
       );
     } finally {
@@ -492,9 +542,28 @@ export function ChatPage({
                           )}
                         </div>
                       )}
-                      <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">
-                        {m.body}
-                      </p>
+                      {m.media_url && (
+                        <div className="mb-2 rounded-xl overflow-hidden bg-black/50 border border-white/10">
+                          {m.media_kind === 'video' ? (
+                            <video
+                              src={mediaSrc(m.media_url)}
+                              controls
+                              className="max-w-full max-h-64"
+                            />
+                          ) : (
+                            <img
+                              src={mediaSrc(m.media_url)}
+                              alt={m.media_title || 'Imagem'}
+                              className="max-w-full max-h-64 object-contain"
+                            />
+                          )}
+                        </div>
+                      )}
+                      {m.body && (
+                        <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">
+                          {m.body}
+                        </p>
+                      )}
                       <div className="text-[10px] opacity-60 text-right mt-1">
                         {formatTime(m.created_at)}
                       </div>
@@ -506,32 +575,101 @@ export function ChatPage({
             <div ref={endRef} />
           </div>
 
-          {/* Message input */}
-          <form
-            onSubmit={handleSend}
-            className="p-3 border-t border-slate-800 bg-slate-900/80 flex items-center gap-2"
-          >
-            <input
-              type="text"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={
-                whatsappConnected
-                  ? 'Digite sua resposta humanizada... (envia direto no WhatsApp)'
-                  : 'Conecte o WhatsApp em Configurações para enviar mensagens'
-              }
-              disabled={!whatsappConnected || sending}
-              className="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 disabled:opacity-50"
-            />
-            <button
-              type="submit"
-              disabled={!whatsappConnected || !draft.trim() || sending}
-              className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-semibold text-sm flex items-center gap-1.5 transition cursor-pointer"
+          {/* Message input + Media picker */}
+          <div className="relative border-t border-slate-800 bg-slate-900/80">
+            {showMediaPicker && (
+              <div className="absolute bottom-full left-3 mb-2 w-80 max-h-72 overflow-y-auto bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-3 z-30 space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold text-white">
+                  <span>Enviar mídia de demonstração</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowMediaPicker(false)}
+                    className="text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {mediaList.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-3 text-center">
+                    Nenhuma mídia cadastrada. Adicione imagens ou vídeos na aba <strong>Produto & IA</strong>.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {mediaList.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleSendMedia(item)}
+                        className="w-full text-left p-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 flex items-center gap-2.5 transition cursor-pointer"
+                      >
+                        <div className="w-10 h-10 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0 overflow-hidden">
+                          {item.kind === 'video' ? (
+                            <Film className="w-4 h-4 text-emerald-400" />
+                          ) : (
+                            <img
+                              src={mediaSrc(item.url)}
+                              alt={item.title}
+                              className="w-full h-full object-cover"
+                            />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-white truncate">
+                            {item.title}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {item.kind === 'video' ? 'Vídeo' : 'Imagem'}
+                            {item.caption ? ` • ${item.caption}` : ''}
+                          </div>
+                        </div>
+                        <ImageIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleSend}
+              className="p-3 flex items-center gap-2"
             >
-              <Send className="w-4 h-4" />
-              Enviar
-            </button>
-          </form>
+              <button
+                type="button"
+                disabled={!whatsappConnected || sending}
+                onClick={() => {
+                  api<ProductMedia[]>('/api/media')
+                    .then(setMediaList)
+                    .catch(() => {});
+                  setShowMediaPicker((v) => !v);
+                }}
+                title="Enviar imagem ou vídeo de demonstração"
+                className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 transition cursor-pointer"
+              >
+                <Paperclip className="w-4 h-4" />
+              </button>
+              <input
+                type="text"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder={
+                  whatsappConnected
+                    ? 'Digite sua resposta humanizada... (envia direto no WhatsApp)'
+                    : 'Conecte o WhatsApp em Configurações para enviar mensagens'
+                }
+                disabled={!whatsappConnected || sending}
+                className="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 disabled:opacity-50"
+              />
+              <button
+                type="submit"
+                disabled={!whatsappConnected || !draft.trim() || sending}
+                className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-semibold text-sm flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Send className="w-4 h-4" />
+                Enviar
+              </button>
+            </form>
+          </div>
         </div>
       ) : (
         <div className="flex-1 flex flex-col items-center justify-center text-slate-500 p-6">

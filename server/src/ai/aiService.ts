@@ -1,9 +1,14 @@
-import { getProductConfig, getSettings } from '../db/database.js';
-import type { ChatMessage, ProductConfig } from '../types.js';
+import {
+  getProductConfig,
+  getSettings,
+  listProductMedia,
+} from '../db/database.js';
+import type { ChatMessage, ProductConfig, ProductMedia } from '../types.js';
 
 export function buildSystemPrompt(
   product: ProductConfig,
-  leadName?: string
+  leadName?: string,
+  mediaList: ProductMedia[] = []
 ): string {
   const sections: string[] = [
     `Você é o assistente virtual de vendas no WhatsApp responsável por atender pessoas interessadas (muitas vindas de anúncios) de forma natural, prestativa e focada em tirar dúvidas e ajudar o cliente a comprar.`,
@@ -50,6 +55,23 @@ export function buildSystemPrompt(
     sections.push(`- Regras obrigatórias:\n${product.extra_rules}`);
   }
 
+  if (mediaList.length > 0) {
+    sections.push(`\n=== IMAGENS E VÍDEOS DE DEMONSTRAÇÃO DISPONÍVEIS ===`);
+    sections.push(
+      `Você tem mídias reais do produto para mostrar ao cliente no WhatsApp!`
+    );
+    sections.push(
+      `Sempre que fizer sentido mostrar o produto (ou conforme a regra "Quando enviar" abaixo), inclua a tag exata [ENVIAR_MIDIA:ID] no final da sua resposta. Não repita uma mídia que já foi enviada antes nesta conversa, a menos que o cliente peça novamente.`
+    );
+    for (const m of mediaList) {
+      const tipo = m.kind === 'video' ? 'VÍDEO' : 'IMAGEM';
+      const when = m.trigger_hint
+        ? `Quando enviar: ${m.trigger_hint}`
+        : 'Quando enviar: quando o cliente demonstrar interesse ou pedir para ver o produto por dentro';
+      sections.push(`- ID ${m.id} (${tipo}): "${m.title}" — ${when}`);
+    }
+  }
+
   sections.push(`
 === DIRETRIZES DE WHATSAPP ===
 - Escreva em português do Brasil natural, como uma conversa real de WhatsApp.
@@ -70,11 +92,16 @@ function messagesToTurns(messages: ChatMessage[]): SimpleTurn[] {
   const turns: SimpleTurn[] = [];
   for (const msg of messages) {
     const role: 'user' | 'assistant' = msg.sender === 'lead' ? 'user' : 'assistant';
+    const mediaNote = msg.media_title
+      ? ` [Mídia enviada anteriormente: "${msg.media_title}" (ID ${msg.media_id ?? ''})]`
+      : '';
+    const text = `${msg.body}${mediaNote}`.trim();
+    if (!text) continue;
     const prev = turns[turns.length - 1];
     if (prev && prev.role === role) {
-      prev.content = `${prev.content}\n${msg.body}`;
+      prev.content = `${prev.content}\n${text}`;
     } else {
-      turns.push({ role, content: msg.body });
+      turns.push({ role, content: text });
     }
   }
   return turns;
@@ -214,10 +241,15 @@ async function callGroq(params: {
 export async function generateAIReply(params: {
   history: ChatMessage[] | SimpleTurn[];
   leadName?: string;
-}): Promise<{ reply: string; requestHuman: boolean }> {
+}): Promise<{
+  reply: string;
+  requestHuman: boolean;
+  mediaToSend: ProductMedia[];
+}> {
   const settings = getSettings();
   const product = getProductConfig();
-  const systemPrompt = buildSystemPrompt(product, params.leadName);
+  const mediaList = listProductMedia();
+  const systemPrompt = buildSystemPrompt(product, params.leadName, mediaList);
 
   const turns: SimpleTurn[] =
     params.history.length > 0 && 'sender' in params.history[0]
@@ -278,9 +310,27 @@ export async function generateAIReply(params: {
   }
 
   const requestHuman = rawReply.includes('[CHAMAR_HUMANO]');
-  const cleanReply = rawReply.replace(/\[CHAMAR_HUMANO\]/g, '').trim();
 
-  return { reply: cleanReply, requestHuman };
+  const mediaMap = new Map(mediaList.map((m) => [m.id, m]));
+  const mediaToSend: ProductMedia[] = [];
+  const seenIds = new Set<number>();
+  const mediaRegex = /\[ENVIAR_MIDIA\s*:\s*(\d+)\]/gi;
+  let match: RegExpExecArray | null;
+  while ((match = mediaRegex.exec(rawReply)) !== null) {
+    const id = Number(match[1]);
+    if (!seenIds.has(id) && mediaMap.has(id) && mediaToSend.length < 3) {
+      seenIds.add(id);
+      mediaToSend.push(mediaMap.get(id)!);
+    }
+  }
+
+  const cleanReply = rawReply
+    .replace(/\[CHAMAR_HUMANO\]/g, '')
+    .replace(/\[ENVIAR_MIDIA\s*:\s*\d+\]/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return { reply: cleanReply, requestHuman, mediaToSend };
 }
 
 export async function generateRemarketingSuggestion(

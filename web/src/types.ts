@@ -59,18 +59,39 @@ export interface Lead {
   updated_at: string;
 }
 
+export type MediaKind = 'image' | 'video';
+
+export interface ProductMedia {
+  id: number;
+  title: string;
+  kind: MediaKind;
+  mime_type: string;
+  filename: string;
+  original_name: string;
+  size_bytes: number;
+  caption: string;
+  trigger_hint: string;
+  url: string;
+  created_at: string;
+}
+
 export interface ChatMessage {
   id: number;
   lead_id: number;
   whatsapp_id: string | null;
   sender: MessageSender;
   body: string;
+  media_id: number | null;
+  media_kind: MediaKind | null;
+  media_url: string | null;
+  media_title: string | null;
   created_at: string;
 }
 
 export interface RemarketingCampaign {
   id: number;
   message_template: string;
+  media_id: number | null;
   status: 'running' | 'completed' | 'cancelled' | 'failed';
   total_count: number;
   sent_count: number;

@@ -3,6 +3,7 @@ import {
   addMessage,
   createRemarketingCampaign,
   findLeadById,
+  findProductMediaById,
   getRemarketingCampaign,
   listRemarketingItems,
   updateRemarketingCampaignStats,
@@ -45,6 +46,7 @@ class RemarketingService extends EventEmitter {
   startCampaign(params: {
     leadIds: number[];
     messageTemplate: string;
+    mediaId?: number | null;
     minDelaySec: number;
     maxDelaySec: number;
     excludePurchased?: boolean;
@@ -62,8 +64,12 @@ class RemarketingService extends EventEmitter {
     }
 
     const template = params.messageTemplate.trim();
-    if (!template) {
-      throw new Error('Escreva uma mensagem de remarketing antes de enviar.');
+    const media = params.mediaId ? findProductMediaById(params.mediaId) : undefined;
+    if (params.mediaId && !media) {
+      throw new Error('A mídia selecionada para o remarketing não foi encontrada.');
+    }
+    if (!template && !media) {
+      throw new Error('Escreva uma mensagem ou escolha uma mídia de demonstração.');
     }
 
     const excludePurchased = params.excludePurchased !== false;
@@ -96,7 +102,8 @@ class RemarketingService extends EventEmitter {
     const maxDelay = Math.max(minDelay, Number(params.maxDelaySec || 20));
 
     const campaign = createRemarketingCampaign({
-      message_template: template,
+      message_template: template || `[Mídia: ${media?.title}]`,
+      media_id: media ? media.id : null,
       min_delay_sec: minDelay,
       max_delay_sec: maxDelay,
       items,
@@ -175,16 +182,32 @@ class RemarketingService extends EventEmitter {
       }
 
       try {
-        const waId = await whatsappService.sendText(
-          lead.jid,
-          item.rendered_message,
-          true
-        );
+        const media = campaign.media_id
+          ? findProductMediaById(campaign.media_id)
+          : undefined;
+        let waId: string | null;
+        if (media) {
+          waId = await whatsappService.sendMedia(
+            lead.jid,
+            media,
+            item.rendered_message
+          );
+        } else {
+          waId = await whatsappService.sendText(
+            lead.jid,
+            item.rendered_message,
+            true
+          );
+        }
         const saved = addMessage({
           lead_id: lead.id,
           sender: 'remarketing',
           body: item.rendered_message,
           whatsapp_id: waId,
+          media_id: media?.id ?? null,
+          media_kind: media?.kind ?? null,
+          media_url: media?.url ?? null,
+          media_title: media?.title ?? null,
         });
         updateRemarketingItem(item.id, 'sent');
         sentCount++;

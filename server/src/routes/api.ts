@@ -1,4 +1,9 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
+import multer from 'multer';
+import { CONFIG } from '../config.js';
 import {
   createAuthToken,
   requireAuth,
@@ -7,18 +12,23 @@ import {
 } from '../auth.js';
 import {
   addMessage,
+  createProductMedia,
   deleteLead,
+  deleteProductMedia,
   findLeadById,
+  findProductMediaById,
   getDashboardMetrics,
   getProductConfig,
   getRemarketingCampaign,
   getSettings,
   listLeads,
   listMessages,
+  listProductMedia,
   listRemarketingCampaigns,
   listRemarketingItems,
   updateLead,
   updateProductConfig,
+  updateProductMedia,
   updateSettings,
   upsertLeadByJid,
 } from '../db/database.js';
@@ -29,8 +39,36 @@ import {
 } from '../ai/aiService.js';
 import { whatsappService } from '../whatsapp/whatsappService.js';
 import { remarketingService } from '../services/remarketingService.js';
-import type { LeadStage } from '../types.js';
+import type { LeadStage, MediaKind } from '../types.js';
 import type { Server as SocketIOServer } from 'socket.io';
+
+const mediaStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    fs.mkdirSync(CONFIG.mediaDir, { recursive: true });
+    cb(null, CONFIG.mediaDir);
+  },
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase().slice(0, 10);
+    const safeExt = /^[.\w]+$/.test(ext) ? ext : '';
+    const name = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${safeExt}`;
+    cb(null, name);
+  },
+});
+
+const uploadMedia = multer({
+  storage: mediaStorage,
+  limits: { fileSize: 30 * 1024 * 1024 }, // 30 MB
+  fileFilter: (_req, file, cb) => {
+    if (
+      file.mimetype.startsWith('image/') ||
+      file.mimetype.startsWith('video/')
+    ) {
+      cb(null, true);
+    } else {
+      cb(new Error('Envie apenas arquivos de imagem (JPG, PNG, WEBP) ou vídeo (MP4, MOV, WEBM).'));
+    }
+  },
+});
 
 export function createApiRouter(io: SocketIOServer): Router {
   const router = Router();
@@ -141,6 +179,101 @@ export function createApiRouter(io: SocketIOServer): Router {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  });
+
+  // --- Product Media (Demonstration Images & Videos) ---
+  router.get('/media', (_req, res) => {
+    res.json(listProductMedia());
+  });
+
+  router.get('/media/file/:filename', (req, res) => {
+    const filename = path.basename(String(req.params.filename || ''));
+    if (!filename || filename !== req.params.filename) {
+      res.status(400).json({ error: 'Arquivo inválido.' });
+      return;
+    }
+    const fullPath = path.join(CONFIG.mediaDir, filename);
+    if (!fs.existsSync(fullPath)) {
+      res.status(404).json({ error: 'Mídia não encontrada.' });
+      return;
+    }
+    res.sendFile(fullPath);
+  });
+
+  router.post('/media', (req, res) => {
+    uploadMedia.single('file')(req, res, (err) => {
+      if (err) {
+        res.status(400).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Erro ao fazer upload da mídia (máx. 30 MB).',
+        });
+        return;
+      }
+
+      const file = req.file;
+      if (!file) {
+        res.status(400).json({ error: 'Selecione uma imagem ou vídeo.' });
+        return;
+      }
+
+      const kind: MediaKind = file.mimetype.startsWith('video/')
+        ? 'video'
+        : 'image';
+      const title =
+        String(req.body?.title || '').trim() ||
+        path.parse(file.originalname).name ||
+        (kind === 'video' ? 'Vídeo de Demonstração' : 'Imagem de Demonstração');
+      const caption = String(req.body?.caption || '');
+      const triggerHint = String(req.body?.trigger_hint || '');
+
+      const created = createProductMedia({
+        title,
+        kind,
+        mime_type: file.mimetype,
+        filename: file.filename,
+        original_name: file.originalname,
+        size_bytes: file.size,
+        caption,
+        trigger_hint: triggerHint,
+      });
+
+      res.status(201).json(created);
+    });
+  });
+
+  router.patch('/media/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const body = req.body || {};
+    const updated = updateProductMedia(id, {
+      ...(body.title !== undefined ? { title: String(body.title) } : {}),
+      ...(body.caption !== undefined ? { caption: String(body.caption) } : {}),
+      ...(body.trigger_hint !== undefined
+        ? { trigger_hint: String(body.trigger_hint) }
+        : {}),
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Mídia não encontrada.' });
+      return;
+    }
+    res.json(updated);
+  });
+
+  router.delete('/media/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const removed = deleteProductMedia(id);
+    if (!removed) {
+      res.status(404).json({ error: 'Mídia não encontrada.' });
+      return;
+    }
+    try {
+      const fullPath = path.join(CONFIG.mediaDir, removed.filename);
+      if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+    } catch {
+      // ignore disk cleanup error
+    }
+    res.json({ ok: true });
   });
 
   // --- Settings ---
@@ -279,18 +412,35 @@ export function createApiRouter(io: SocketIOServer): Router {
     }
 
     const body = String(req.body?.body || '').trim();
-    if (!body) {
-      res.status(400).json({ error: 'Mensagem vazia.' });
+    const mediaId = req.body?.mediaId ? Number(req.body.mediaId) : null;
+    const media = mediaId ? findProductMediaById(mediaId) : undefined;
+
+    if (mediaId && !media) {
+      res.status(404).json({ error: 'Mídia selecionada não encontrada.' });
+      return;
+    }
+    if (!body && !media) {
+      res.status(400).json({ error: 'Digite uma mensagem ou selecione uma mídia.' });
       return;
     }
 
     try {
-      const waId = await whatsappService.sendText(lead.jid, body, false);
+      let waId: string | null;
+      const finalBody = media ? body || media.caption : body;
+      if (media) {
+        waId = await whatsappService.sendMedia(lead.jid, media, finalBody);
+      } else {
+        waId = await whatsappService.sendText(lead.jid, finalBody, false);
+      }
       const saved = addMessage({
         lead_id: lead.id,
         sender: 'human',
-        body,
+        body: finalBody,
         whatsapp_id: waId,
+        media_id: media?.id ?? null,
+        media_kind: media?.kind ?? null,
+        media_url: media?.url ?? null,
+        media_title: media?.title ?? null,
       });
 
       const settings = getSettings();
@@ -339,6 +489,7 @@ export function createApiRouter(io: SocketIOServer): Router {
         ? req.body.leadIds.map(Number).filter((n: number) => Number.isFinite(n))
         : [];
       const messageTemplate = String(req.body?.messageTemplate || '');
+      const mediaId = req.body?.mediaId ? Number(req.body.mediaId) : null;
       const settings = getSettings();
       const minDelaySec = Number(
         req.body?.minDelaySec ?? settings.remarketing_min_delay_sec
@@ -351,6 +502,7 @@ export function createApiRouter(io: SocketIOServer): Router {
       const result = remarketingService.startCampaign({
         leadIds,
         messageTemplate,
+        mediaId,
         minDelaySec,
         maxDelaySec,
         excludePurchased,

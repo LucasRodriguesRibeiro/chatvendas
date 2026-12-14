@@ -9,11 +9,12 @@ import {
   Sparkles,
   Square,
 } from 'lucide-react';
-import { api, formatPhone, formatRelativeTime } from '../lib/api';
+import { api, formatPhone, formatRelativeTime, mediaSrc } from '../lib/api';
 import {
   STAGES,
   getStageMeta,
   type Lead,
+  type ProductMedia,
   type RemarketingCampaign,
   type RemarketingItem,
 } from '../types';
@@ -44,6 +45,8 @@ export function RemarketingPage({
   );
   const [minDelaySec, setMinDelaySec] = useState<number>(10);
   const [maxDelaySec, setMaxDelaySec] = useState<number>(20);
+  const [mediaList, setMediaList] = useState<ProductMedia[]>([]);
+  const [selectedMediaId, setSelectedMediaId] = useState<number | null>(null);
   const [starting, setStarting] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
 
@@ -55,6 +58,9 @@ export function RemarketingPage({
 
   useEffect(() => {
     loadCampaigns();
+    api<ProductMedia[]>('/api/media')
+      .then(setMediaList)
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -172,6 +178,7 @@ export function RemarketingPage({
         body: JSON.stringify({
           leadIds: selectedIds,
           messageTemplate,
+          mediaId: selectedMediaId,
           minDelaySec,
           maxDelaySec,
           excludePurchased: true,
@@ -460,6 +467,47 @@ export function RemarketingPage({
             <p className="text-[11px] text-slate-400 mt-1">
               Dica: use <code className="text-emerald-400">{'{nome}'}</code> para inserir o primeiro nome do lead automaticamente.
             </p>
+          </div>
+
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">
+              Anexar imagem/vídeo de demonstração (opcional)
+            </label>
+            <select
+              value={selectedMediaId ?? ''}
+              onChange={(e) =>
+                setSelectedMediaId(e.target.value ? Number(e.target.value) : null)
+              }
+              className="w-full px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-800 text-white"
+            >
+              <option value="">Somente texto (sem mídia)</option>
+              {mediaList.map((m) => (
+                <option key={m.id} value={m.id}>
+                  [{m.kind === 'video' ? 'Vídeo' : 'Imagem'}] {m.title}
+                </option>
+              ))}
+            </select>
+            {selectedMediaId && (() => {
+              const m = mediaList.find((x) => x.id === selectedMediaId);
+              if (!m) return null;
+              return (
+                <div className="mt-2 rounded-xl overflow-hidden border border-slate-800 bg-black">
+                  {m.kind === 'video' ? (
+                    <video
+                      src={mediaSrc(m.url)}
+                      controls
+                      className="w-full max-h-36 object-contain"
+                    />
+                  ) : (
+                    <img
+                      src={mediaSrc(m.url)}
+                      alt={m.title}
+                      className="w-full max-h-36 object-contain"
+                    />
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">

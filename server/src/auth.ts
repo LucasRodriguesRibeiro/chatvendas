@@ -81,7 +81,9 @@ export function requireAuth(
   next: NextFunction
 ): void {
   const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : undefined;
+  const queryToken =
+    typeof req.query.token === 'string' ? req.query.token : undefined;
+  const token = header.startsWith('Bearer ') ? header.slice(7) : queryToken;
   if (!verifyAuthToken(token)) {
     res.status(401).json({ error: 'Não autorizado. Faça login novamente.' });
     return;
